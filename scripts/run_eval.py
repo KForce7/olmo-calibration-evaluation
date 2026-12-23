@@ -11,6 +11,7 @@ parser.add_argument("--model", required=True)
 parser.add_argument("--split", required=True)
 parser.add_argument("--out", required=True)
 parser.add_argument("--limit", type=int, default=None)
+parser.add_argument("--start", type=int, default=0)
 args = parser.parse_args()
 
 device = "mps"
@@ -30,6 +31,7 @@ ds = load_dataset("cais/mmlu", "all", split=args.split)
 if args.limit:
     ds = ds.select(range(args.limit))
 ds_dev = load_dataset("cais/mmlu", "all", split="dev")
+ds = ds.select(range(args.start, len(ds)))
 
 shots = {}
 for row_dev in ds_dev:
@@ -44,7 +46,7 @@ def get_choice_probs(prompt, letter_ids):
     inputs = tok(prompt, return_tensors="pt").to(device)
     n_tokens = inputs["input_ids"].shape[1]
     with torch.no_grad():
-        out = model(input_ids=inputs["input_ids"], attention_mask=inputs["attention_mask"])
+        out = model(input_ids=inputs["input_ids"], attention_mask=inputs["attention_mask"], logits_to_keep=1)
 
     next_token_scores = out.logits[0, -1]
     letter_scores = next_token_scores[letter_ids].float()
@@ -77,7 +79,7 @@ for i, row in enumerate(tqdm(ds)):
     pred = probs.index(max(probs))
     answer = ["A", "B", "C", "D"][int(row["answer"])]
     results.append({
-        "idx": i,
+        "idx": args.start + i,
         "subject": row["subject"],
         "answer": answer,
         "p_A": probs[0],
@@ -92,5 +94,7 @@ for i, row in enumerate(tqdm(ds)):
         })
     if (i + 1) % 500 == 0:
         pd.DataFrame(results).to_csv(args.out, index=False)
+    if (i + 1) % 100 == 0:
+        torch.mps.empty_cache()
 pd.DataFrame(results).to_csv(args.out, index=False)
 print(f"done: {len(results)} rows saved to {args.out}")
